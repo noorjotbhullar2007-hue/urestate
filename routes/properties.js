@@ -4,6 +4,26 @@ const db = require('../config/db');
 const upload = require('../config/multerConfig');
 const protect = require('../middleware/authMiddleware');
 
+// Helper: treat true / 'true' / 1 / '1' as true
+// (the add form sends text, the edit form sends real booleans)
+const isTrue = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
+// Helper: check the three area units against the area_units table.
+// If a unit is missing or unknown, use the fallback
+// (sq ft for new listings, the already-saved unit for edits).
+function resolveUnits(requested, fallbacks, callback) {
+    db.query('SELECT code FROM area_units', (err, rows) => {
+        if (err) return callback(err);
+        const valid = rows.map(r => r.code);
+        const pick = (unit, fallback) => (unit && valid.includes(unit) ? unit : fallback);
+        callback(null, {
+            plot: pick(requested.plot_size_unit, fallbacks.plot),
+            built: pick(requested.built_up_area_unit, fallbacks.built),
+            carpet: pick(requested.carpet_area_unit, fallbacks.carpet)
+        });
+    });
+}
+
 // ADD PROPERTY (protected, with image upload)
 router.post('/add', protect, (req, res, next) => {
     upload.array('images', 5)(req, res, (err) => {
@@ -16,56 +36,67 @@ router.post('/add', protect, (req, res, next) => {
         next();
     });
 }, (req, res) => {
-   const {
-    title, description, price, location, property_type, purpose,
-    negotiable_price, address, plot_size, built_up_area, carpet_area,
-    floor_number, total_floors, bedrooms, bathrooms, balconies,
-    parking, furnished_status, property_age, facing, ownership_type,
-    availability_date, nearby_landmarks, latitude, longitude, is_official
-} = req.body;
+    const {
+        title, description, price, location, property_type, purpose,
+        negotiable_price, address, plot_size, built_up_area, carpet_area,
+        floor_number, total_floors, bedrooms, bathrooms, balconies,
+        parking, furnished_status, property_age, facing, ownership_type,
+        availability_date, nearby_landmarks, latitude, longitude, is_official,
+        plot_size_unit, built_up_area_unit, carpet_area_unit
+    } = req.body;
     const userId = req.userId;
 
     if (!title || !price || !location || !purpose || !furnished_status || !property_age) {
-    return res.status(400).json({ 
-        message: 'Please fill all required fields',
-        missing: { title: !title, price: !price, location: !location, purpose: !purpose, furnished_status: !furnished_status, property_age: !property_age }
-    });
-}
+        return res.status(400).json({
+            message: 'Please fill all required fields',
+            missing: { title: !title, price: !price, location: !location, purpose: !purpose, furnished_status: !furnished_status, property_age: !property_age }
+        });
+    }
     const isCommercialOrPlot = property_type === 'Commercial' || property_type === 'Plot';
     if (!isCommercialOrPlot && (!bedrooms || !bathrooms)) {
         return res.status(400).json({ message: 'Please fill in Bedrooms and Bathrooms' });
     }
 
-    const sql = `INSERT INTO properties 
-        (user_id, title, description, price, location, property_type, purpose,
-        negotiable_price, address, plot_size, built_up_area, carpet_area,
-        floor_number, total_floors, bedrooms, bathrooms, balconies,
-        parking, furnished_status, property_age, facing, ownership_type,
-        availability_date, nearby_landmarks, latitude, longitude, is_official) 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    resolveUnits(
+        { plot_size_unit, built_up_area_unit, carpet_area_unit },
+        { plot: 'sqft', built: 'sqft', carpet: 'sqft' },
+        (unitErr, units) => {
+            if (unitErr) return res.status(500).json({ message: 'Error checking area units', error: unitErr });
 
-    db.query(sql, [
-        userId, title, description, price, location, property_type, purpose,
-        negotiable_price === 'true' ? 1 : 0, address || null, plot_size || null, built_up_area || null, carpet_area || null,
-        floor_number || null, total_floors || null, bedrooms || null, bathrooms || null, balconies || null,
-        parking === 'true' ? 1 : 0, furnished_status, property_age, facing || null, ownership_type || null,
-        availability_date || null, nearby_landmarks || null, latitude || null, longitude || null, is_official === 'true' ? 1 : 0
-    ],
-     (err, result) => {
-        if (err) return res.status(500).json({ message: 'Error adding property', error: err });
+            const sql = `INSERT INTO properties 
+                (user_id, title, description, price, location, property_type, purpose,
+                negotiable_price, address, plot_size, built_up_area, carpet_area,
+                floor_number, total_floors, bedrooms, bathrooms, balconies,
+                parking, furnished_status, property_age, facing, ownership_type,
+                availability_date, nearby_landmarks, latitude, longitude, is_official,
+                plot_size_unit, built_up_area_unit, carpet_area_unit) 
+                VALUES (${Array(30).fill('?').join(', ')})`;
 
-        const propertyId = result.insertId;
+            db.query(sql, [
+                userId, title, description, price, location, property_type, purpose,
+                isTrue(negotiable_price) ? 1 : 0, address || null, plot_size || null, built_up_area || null, carpet_area || null,
+                floor_number || null, total_floors || null, bedrooms || null, bathrooms || null, balconies || null,
+                isTrue(parking) ? 1 : 0, furnished_status, property_age, facing || null, ownership_type || null,
+                availability_date || null, nearby_landmarks || null, latitude || null, longitude || null, isTrue(is_official) ? 1 : 0,
+                units.plot, units.built, units.carpet
+            ],
+            (err, result) => {
+                if (err) return res.status(500).json({ message: 'Error adding property', error: err });
 
-        if (req.files && req.files.length > 0) {
-            const imageValues = req.files.map(file => [propertyId, file.path]);
-            const imgSql = 'INSERT INTO property_images (property_id, image_path) VALUES ?';
-            db.query(imgSql, [imageValues], (imgErr) => {
-                if (imgErr) console.error(imgErr);
+                const propertyId = result.insertId;
+
+                if (req.files && req.files.length > 0) {
+                    const imageValues = req.files.map(file => [propertyId, file.path]);
+                    const imgSql = 'INSERT INTO property_images (property_id, image_path) VALUES ?';
+                    db.query(imgSql, [imageValues], (imgErr) => {
+                        if (imgErr) console.error(imgErr);
+                    });
+                }
+
+                res.status(201).json({ message: 'Property added successfully!', propertyId });
             });
         }
-
-        res.status(201).json({ message: 'Property added successfully!', propertyId });
-    });
+    );
 });
 
 // GET ALL PROPERTIES (with optional filters)
@@ -79,13 +110,13 @@ router.get('/', (req, res) => {
     `;
     const params = [];
 
-   if (location) {
-    const words = location.trim().split(/\s+/);
-    words.forEach(word => {
-        sql += ' AND (p.location LIKE ? OR p.address LIKE ? OR p.nearby_landmarks LIKE ? OR p.title LIKE ?)';
-        params.push(`%${word}%`, `%${word}%`, `%${word}%`, `%${word}%`);
-    });
-}
+    if (location) {
+        const words = location.trim().split(/\s+/);
+        words.forEach(word => {
+            sql += ' AND (p.location LIKE ? OR p.address LIKE ? OR p.nearby_landmarks LIKE ? OR p.title LIKE ?)';
+            params.push(`%${word}%`, `%${word}%`, `%${word}%`, `%${word}%`);
+        });
+    }
     if (purpose) {
         sql += ' AND purpose = ?';
         params.push(purpose);
@@ -120,6 +151,17 @@ router.get('/', (req, res) => {
         res.json(results);
     });
 });
+
+// GET ALL AREA UNITS (used by the unit dropdowns)
+// This must stay ABOVE the '/:id' route, or "units" would be read as a property id.
+router.get('/units', (req, res) => {
+    const sql = 'SELECT code, label, sq_metres, display_order, is_common FROM area_units ORDER BY display_order';
+    db.query(sql, (err, results) => {
+        if (err) return res.status(500).json({ message: 'Error fetching units', error: err });
+        res.json(results.map(u => ({ ...u, sq_metres: Number(u.sq_metres) })));
+    });
+});
+
 // GET PROPERTY IMAGES WITH IDs
 router.get('/images/:propertyId', (req, res) => {
     const propertyId = req.params.propertyId;
@@ -129,6 +171,7 @@ router.get('/images/:propertyId', (req, res) => {
         res.json(results);
     });
 });
+
 // GET SINGLE PROPERTY (with its images)
 router.get('/:id', (req, res) => {
     const propertyId = req.params.id;
@@ -155,11 +198,12 @@ router.put('/:id', protect, (req, res) => {
     const propertyId = req.params.id;
     const userId = req.userId;
     const {
-    title, description, price, location, property_type, purpose,
-    negotiable_price, address, plot_size, built_up_area, carpet_area,
-    floor_number, total_floors, bedrooms, bathrooms, balconies,
-    parking, furnished_status, property_age, facing, ownership_type,
-    availability_date, nearby_landmarks, latitude, longitude
+        title, description, price, location, property_type, purpose,
+        negotiable_price, address, plot_size, built_up_area, carpet_area,
+        floor_number, total_floors, bedrooms, bathrooms, balconies,
+        parking, furnished_status, property_age, facing, ownership_type,
+        availability_date, nearby_landmarks, latitude, longitude,
+        plot_size_unit, built_up_area_unit, carpet_area_unit
     } = req.body;
 
     const checkSql = 'SELECT * FROM properties WHERE id = ?';
@@ -172,24 +216,38 @@ router.put('/:id', protect, (req, res) => {
         }
         const existingIsOfficial = results[0].is_official;
 
-        const updateSql = `UPDATE properties SET 
-            title=?, description=?, price=?, location=?, property_type=?, purpose=?,
-            negotiable_price=?, address=?, plot_size=?, built_up_area=?, carpet_area=?,
-            floor_number=?, total_floors=?, bedrooms=?, bathrooms=?, balconies=?,
-            parking=?, furnished_status=?, property_age=?, facing=?, ownership_type=?,
-            availability_date=?, nearby_landmarks=?, latitude=?, longitude=?, is_official=?
-            WHERE id=?`;
+        resolveUnits(
+            { plot_size_unit, built_up_area_unit, carpet_area_unit },
+            {
+                plot: results[0].plot_size_unit || 'sqft',
+                built: results[0].built_up_area_unit || 'sqft',
+                carpet: results[0].carpet_area_unit || 'sqft'
+            },
+            (unitErr, units) => {
+                if (unitErr) return res.status(500).json({ message: 'Error checking area units', error: unitErr });
 
-        db.query(updateSql, [
-            title, description, price, location, property_type, purpose,
-            negotiable_price === 'true' ? 1 : 0, address, plot_size || null, built_up_area || null, carpet_area || null,
-            floor_number || null, total_floors || null, bedrooms, bathrooms, balconies || null,
-            parking === 'true' ? 1 : 0, furnished_status, property_age, facing || null, ownership_type || null,
-           availability_date || null, nearby_landmarks || null, latitude || null, longitude || null, existingIsOfficial, propertyId
-        ], (updateErr) => {
-            if (updateErr) return res.status(500).json({ message: 'Error updating property', error: updateErr });
-            res.json({ message: 'Property updated successfully!' });
-        });
+                const updateSql = `UPDATE properties SET 
+                    title=?, description=?, price=?, location=?, property_type=?, purpose=?,
+                    negotiable_price=?, address=?, plot_size=?, built_up_area=?, carpet_area=?,
+                    floor_number=?, total_floors=?, bedrooms=?, bathrooms=?, balconies=?,
+                    parking=?, furnished_status=?, property_age=?, facing=?, ownership_type=?,
+                    availability_date=?, nearby_landmarks=?, latitude=?, longitude=?, is_official=?,
+                    plot_size_unit=?, built_up_area_unit=?, carpet_area_unit=?
+                    WHERE id=?`;
+
+                db.query(updateSql, [
+                    title, description, price, location, property_type, purpose,
+                    isTrue(negotiable_price) ? 1 : 0, address, plot_size || null, built_up_area || null, carpet_area || null,
+                    floor_number || null, total_floors || null, bedrooms, bathrooms, balconies || null,
+                    isTrue(parking) ? 1 : 0, furnished_status, property_age, facing || null, ownership_type || null,
+                    availability_date || null, nearby_landmarks || null, latitude || null, longitude || null, existingIsOfficial,
+                    units.plot, units.built, units.carpet, propertyId
+                ], (updateErr) => {
+                    if (updateErr) return res.status(500).json({ message: 'Error updating property', error: updateErr });
+                    res.json({ message: 'Property updated successfully!' });
+                });
+            }
+        );
     });
 });
 
@@ -229,6 +287,7 @@ router.delete('/:id', protect, (req, res) => {
         });
     });
 });
+
 // DELETE SINGLE IMAGE
 router.delete('/image/:imageId', protect, (req, res) => {
     const imageId = req.params.imageId;
@@ -321,6 +380,7 @@ router.post('/report/:propertyId', protect, (req, res) => {
         });
     });
 });
+
 // UPDATE PROPERTY STATUS (sold/rented/available)
 router.put('/status/:id', protect, (req, res) => {
     const propertyId = req.params.id;
