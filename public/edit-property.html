@@ -299,9 +299,12 @@ async function loadProperty() {
         document.getElementById('location').value = p.location || '';
         document.getElementById('address').value = p.address || '';
         document.getElementById('property_type').value = p.property_type || '';
-        document.getElementById('plot_size').value = p.plot_size || '';
-        document.getElementById('built_up_area').value = p.built_up_area || '';
-        document.getElementById('carpet_area').value = p.carpet_area || '';
+        document.getElementById('plot_size').value = p.plot_size ? Number(p.plot_size) : '';
+        document.getElementById('built_up_area').value = p.built_up_area ? Number(p.built_up_area) : '';
+        document.getElementById('carpet_area').value = p.carpet_area ? Number(p.carpet_area) : '';
+        document.getElementById('plot_size_unit').value = p.plot_size_unit || 'sqft';
+        document.getElementById('built_up_area_unit').value = p.built_up_area_unit || 'sqft';
+        document.getElementById('carpet_area_unit').value = p.carpet_area_unit || 'sqft';
         document.getElementById('floor_number').value = p.floor_number || '';
         document.getElementById('total_floors').value = p.total_floors || '';
         document.getElementById('bedrooms').value = p.bedrooms || '';
@@ -346,6 +349,9 @@ document.getElementById('editPropertyForm').addEventListener('submit', async (e)
         plot_size: document.getElementById('plot_size').value || null,
         built_up_area: document.getElementById('built_up_area').value || null,
         carpet_area: document.getElementById('carpet_area').value || null,
+        plot_size_unit: document.getElementById('plot_size_unit').value,
+        built_up_area_unit: document.getElementById('built_up_area_unit').value,
+        carpet_area_unit: document.getElementById('carpet_area_unit').value,
         floor_number: document.getElementById('floor_number').value || null,
         total_floors: document.getElementById('total_floors').value || null,
         bedrooms: document.getElementById('bedrooms').value || null,
