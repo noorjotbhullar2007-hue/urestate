@@ -105,15 +105,26 @@
         <!-- Size Details -->
         <h2 class="text-lg font-semibold text-gray-700 mb-3 mt-4">Size Details</h2>
 
-        <div class="flex gap-3 mb-3">
-            <input type="number" id="plot_size" placeholder="Plot Size (sq ft)"
+               <p class="text-xs text-gray-400 mb-3">Choose the unit you measure in. Not sure about the Karam size for marla or kanal? Pick the one marked "standard".</p>
+        <p id="unitWarning" class="hidden text-xs text-orange-600 mb-3">You changed a unit. Check that the number matches the new unit before saving.</p>
+
+        <div class="flex gap-2 mb-3">
+            <input type="number" step="any" min="0" id="plot_size" placeholder="Plot Size"
                 class="w-full p-2 border rounded">
-            <input type="number" id="built_up_area" placeholder="Built-up Area (sq ft)"
-                class="w-full p-2 border rounded">
+            <select id="plot_size_unit" class="w-44 shrink-0 p-2 border rounded"></select>
         </div>
 
-        <input type="number" id="carpet_area" placeholder="Carpet Area (sq ft)"
-            class="w-full p-2 mb-3 border rounded">
+        <div class="flex gap-2 mb-3">
+            <input type="number" step="any" min="0" id="built_up_area" placeholder="Built-up Area"
+                class="w-full p-2 border rounded">
+            <select id="built_up_area_unit" class="w-44 shrink-0 p-2 border rounded"></select>
+        </div>
+
+        <div class="flex gap-2 mb-3">
+            <input type="number" step="any" min="0" id="carpet_area" placeholder="Carpet Area"
+                class="w-full p-2 border rounded">
+            <select id="carpet_area_unit" class="w-44 shrink-0 p-2 border rounded"></select>
+        </div>
 
         <!-- Floor Details -->
         <h2 class="text-lg font-semibold text-gray-700 mb-3 mt-4">Floor Details</h2>
@@ -249,9 +260,33 @@ const propertyId = params.get('id');
     //images[currentImgIndex].classList.add('opacity-100');
   //  document.getElementById('currentImageCounter').textContent = `${currentImgIndex + 1}/${images.length}`;
 //}
+// Load area units into the three unit dropdowns
+async function loadAreaUnits() {
+    const selects = ['plot_size_unit', 'built_up_area_unit', 'carpet_area_unit']
+        .map(id => document.getElementById(id));
+    try {
+        const res = await fetch('/api/properties/units');
+        const units = await res.json();
+        const common = units.filter(u => u.is_common);
+        const more = units.filter(u => !u.is_common);
+        const option = u => `<option value="${u.code}">${u.label}</option>`;
+        const html = common.map(option).join('') +
+            '<optgroup label="More units">' + more.map(option).join('') + '</optgroup>';
+        selects.forEach(s => { s.innerHTML = html; s.value = 'sqft'; });
+    } catch (e) {
+        selects.forEach(s => { s.innerHTML = '<option value="sqft">Square Foot (sq ft)</option>'; });
+    }
+}
 
+// Warn the owner if they change a unit (the number does not convert by itself)
+['plot_size_unit', 'built_up_area_unit', 'carpet_area_unit'].forEach(id => {
+    document.getElementById(id).addEventListener('change', () => {
+        document.getElementById('unitWarning').classList.remove('hidden');
+    });
+});
 async function loadProperty() {
     try {
+        await loadAreaUnits();
         const res = await fetch(`/api/properties/${propertyId}`);
         const p = await res.json();
 
