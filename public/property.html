@@ -77,7 +77,93 @@ document.getElementById('menuBtn').addEventListener('click', () => {
 
 const params = new URLSearchParams(window.location.search);
 const propertyId = params.get('id');
+// ---------- Area units ----------
+let areaUnits = [];
+let areaViewUnit = 'original';
 
+const SHORT_UNIT = {
+    sqft: 'sq ft', sqyd: 'sq yd (gaj)', sqm: 'sq m', are: 'are', hectare: 'hectare',
+    acre: 'acre', killa: 'killa',
+    marla_66: 'marla (66-inch Karam)', marla_60: 'marla (60-inch Karam)',
+    marla_575: 'marla (57.5-inch Karam)', marla_54: 'marla (54-inch Karam)',
+    kanal_66: 'kanal (66-inch Karam)', kanal_60: 'kanal (60-inch Karam)',
+    kanal_575: 'kanal (57.5-inch Karam)', kanal_54: 'kanal (54-inch Karam)',
+    bigha_pucca: 'bigha (Pucca, Punjab)', bigha_half_acre: 'bigha (half-acre, Punjab)'
+};
+
+function unitShort(code) {
+    const u = areaUnits.find(x => x.code === code);
+    return SHORT_UNIT[code] || (u ? u.label : code);
+}
+
+function formatArea(n) {
+    const digits = Number(n) < 1 ? 4 : 2;
+    return Number(n).toLocaleString('en-IN', { maximumFractionDigits: digits });
+}
+
+function convertArea(value, fromCode, toCode) {
+    const from = areaUnits.find(u => u.code === fromCode);
+    const to = areaUnits.find(u => u.code === toCode);
+    if (!from || !to) return null;
+    return Number(value) * from.sq_metres / to.sq_metres;
+}
+
+function renderAreaGrid() {
+    const grid = document.getElementById('areaGrid');
+    const p = window.currentProperty;
+    if (!grid || !p) return;
+    const rows = [
+        ['Plot Size', p.plot_size, p.plot_size_unit],
+        ['Built-up Area', p.built_up_area, p.built_up_area_unit],
+        ['Carpet Area', p.carpet_area, p.carpet_area_unit]
+    ];
+    grid.innerHTML = rows.filter(r => r[1]).map(([label, value, unit]) => {
+        unit = unit || 'sqft';
+        const original = `${formatArea(value)} ${unitShort(unit)}`;
+        let main = original;
+        let sub = '';
+        if (areaViewUnit !== 'original' && areaViewUnit !== unit) {
+            const converted = convertArea(value, unit, areaViewUnit);
+            if (converted !== null) {
+                main = `≈ ${formatArea(converted)} ${unitShort(areaViewUnit)}`;
+                sub = `<p class="text-xs text-gray-400 mt-1">Listed as ${original}</p>`;
+            }
+        }
+        return `<div class="bg-gray-50 p-3 rounded"><p class="text-sm text-gray-500">${label}</p><p class="font-semibold">${main}</p>${sub}</div>`;
+    }).join('');
+}
+
+function changeAreaUnit(value) {
+    areaViewUnit = value;
+    try { localStorage.setItem('areaViewUnit', value); } catch (e) {}
+    renderAreaGrid();
+}
+
+async function setupAreaView() {
+    renderAreaGrid();
+    const select = document.getElementById('areaViewUnit');
+    if (!select) return;
+    try {
+        const res = await fetch('/api/properties/units');
+        areaUnits = await res.json();
+    } catch (e) {
+        areaUnits = [];
+    }
+    if (!Array.isArray(areaUnits) || areaUnits.length === 0) {
+        select.parentElement.classList.add('hidden');
+        return;
+    }
+    const option = u => `<option value="${u.code}">${u.label}</option>`;
+    select.innerHTML = '<option value="original">As listed by owner</option>' +
+        areaUnits.filter(u => u.is_common).map(option).join('') +
+        '<optgroup label="More units">' + areaUnits.filter(u => !u.is_common).map(option).join('') + '</optgroup>';
+    let saved = 'original';
+    try { saved = localStorage.getItem('areaViewUnit') || 'original'; } catch (e) {}
+    if (saved !== 'original' && !areaUnits.some(u => u.code === saved)) saved = 'original';
+    areaViewUnit = saved;
+    select.value = saved;
+    renderAreaGrid();
+}
 async function loadPropertyDetails() {
     return new Promise(async (resolve) => {
     const container = document.getElementById('propertyDetail');
@@ -166,15 +252,16 @@ ${p.is_official ? '<span class="inline-block bg-yellow-400 text-yellow-900 text-
                 ${p.floor_number ? `<div class="text-center"><p class="text-2xl font-bold text-gray-800">${p.floor_number}/${p.total_floors || '?'}</p><p class="text-gray-500 text-sm">Floor</p></div>` : ''}
             </div>
 
-            <!-- Size Details -->
+                        <!-- Size Details -->
             ${(p.plot_size || p.built_up_area || p.carpet_area) ? `
             <div class="mt-6">
-                <h2 class="text-lg font-semibold text-gray-700 mb-3">Size Details</h2>
-                <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
-                    ${p.plot_size ? `<div class="bg-gray-50 p-3 rounded"><p class="text-sm text-gray-500">Plot Size</p><p class="font-semibold">${p.plot_size} sq ft</p></div>` : ''}
-                    ${p.built_up_area ? `<div class="bg-gray-50 p-3 rounded"><p class="text-sm text-gray-500">Built-up Area</p><p class="font-semibold">${p.built_up_area} sq ft</p></div>` : ''}
-                    ${p.carpet_area ? `<div class="bg-gray-50 p-3 rounded"><p class="text-sm text-gray-500">Carpet Area</p><p class="font-semibold">${p.carpet_area} sq ft</p></div>` : ''}
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h2 class="text-lg font-semibold text-gray-700">Size Details</h2>
+                    <label class="text-sm text-gray-500">View in:
+                        <select id="areaViewUnit" onchange="changeAreaUnit(this.value)" class="ml-1 p-1 border rounded text-sm"></select>
+                    </label>
                 </div>
+                <div id="areaGrid" class="grid grid-cols-2 md:grid-cols-3 gap-4"></div>
             </div>` : ''}
 
             <!-- Other Details -->
@@ -261,6 +348,7 @@ ${token && currentUser.id !== p.user_id ? `
 ` : ''}
         `;
 
+        setupAreaView();
         resolve();
     } catch (error) {
         container.innerHTML = '<p class="text-red-500">Error loading property.</p>';
